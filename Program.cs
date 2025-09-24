@@ -1,128 +1,214 @@
-// using для работы с файлами и JSON
-using System.IO;
-using System.Text.Json;
-
-// Остальные using-директивы, которые уже есть в вашем проекте
-using System.Linq;
+using Npgsql;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
-// Это весь исполняемый код. Он будет проверять, есть ли файл с данными,
-// и загружать его или создавать новый.
 var builder = WebApplication.CreateBuilder(args);
 var app = builder.Build();
 
-// Путь к файлу, где будут храниться данные
-var dataFilePath = "friends.json";
-List<Friend> friends;
+// Строка подключения к PostgreSQL
+var connectionString = "Host=localhost;Port=5432;Database=postgres;Username=postgres;Password=mysecretpassword";
 
-// Проверяем, существует ли файл с данными
-if (File.Exists(dataFilePath))
+// Автоматическое создание таблицы, если она не существует
+await using (var conn = new NpgsqlConnection(connectionString))
 {
-    // Если файл есть, загружаем данные из него
-    var jsonContent = File.ReadAllText(dataFilePath);
-    friends = JsonSerializer.Deserialize<List<Friend>>(jsonContent) ?? new List<Friend>();
-}
-else
-{
-    // Если файла нет, создаём начальный список друзей
-    friends = new List<Friend>
-    {
-        new Friend { Id = 1, Name = "Иван", PhotoUrl = "https://i.pravatar.cc/150?u=ivan" },
-        new Friend { Id = 2, Name = "Мария", PhotoUrl = "https://i.pravatar.cc/150?u=maria" },
-        new Friend { Id = 3, Name = "Петр", PhotoUrl = "https://i.pravatar.cc/150?u=petr" },
-        new Friend { Id = 4, Name = "Анна", PhotoUrl = "https://i.pravatar.cc/150?u=anna" },
-        new Friend { Id = 5, Name = "Сергей", PhotoUrl = "https://i.pravatar.cc/150?u=sergey" },
-        new Friend { Id = 6, Name = "Ольга", PhotoUrl = "https://i.pravatar.cc/150?u=olga" },
-        new Friend { Id = 7, Name = "Дмитрий", PhotoUrl = "https://i.pravatar.cc/150?u=dmitry" },
-        new Friend { Id = 8, Name = "Екатерина", PhotoUrl = "https://i.pravatar.cc/150?u=ekaterina" },
-        new Friend { Id = 9, Name = "Алексей", PhotoUrl = "https://i.pravatar.cc/150?u=alexey" },
-        new Friend { Id = 10, Name = "Наталья", PhotoUrl = "https://i.pravatar.cc/150?u=natalya" }
-    };
-
-    // И сразу сохраняем начальные данные в файл
-    SaveFriendsToJson(friends, dataFilePath);
+    await conn.OpenAsync();
+    var createTableCmd = new NpgsqlCommand(@"
+        CREATE TABLE IF NOT EXISTS ""Friends"" (
+            ""Id"" SERIAL PRIMARY KEY,
+            ""Name"" TEXT NOT NULL,
+            ""PhotoUrl"" TEXT NOT NULL
+        );", conn);
+    await createTableCmd.ExecuteNonQueryAsync();
 }
 
-// Конфигурируем HTTP-запросы.
+// Обработка статических файлов и fallback
 app.UseStaticFiles();
 app.MapFallbackToFile("index.html");
 
-app.MapGet("/api/friends", () =>
+
+
+
+app.MapGet("/api/friends", async () =>
 {
+    var friends = new List<FriendDto>();
+
+    await using var conn = new NpgsqlConnection(connectionString);
+    await conn.OpenAsync();
+
+    var cmd = new NpgsqlCommand(@"
+        SELECT 
+            f.""Name"" AS FriendName,
+            f.""PhotoUrl"" AS FriendPhoto,
+            f.""car_id"",
+            c.""Name"" AS CarName,
+            c.""PhotoUrl"" AS CarPhoto,
+            c.""color"" AS CarColor
+        FROM ""Friends"" f
+        LEFT JOIN ""Cars"" c ON f.""car_id"" = c.""Id""", conn);
+
+    await using var reader = await cmd.ExecuteReaderAsync();
+
+    while (await reader.ReadAsync())
+    {
+        friends.Add(new FriendDto
+        {
+            Name = reader.GetString(0),
+            PhotoUrl = reader.GetString(1),
+            car_id = reader.GetInt32(2),
+            CarName = reader.IsDBNull(3) ? null : reader.GetString(3),
+            CarPhotoUrl = reader.IsDBNull(4) ? null : reader.GetString(4),
+            CarColor = reader.IsDBNull(5) ? null : reader.GetString(5)
+        });
+    }
+
     return friends;
 });
 
-app.MapPost("/api/friends", async (HttpContext httpContext) =>
+// // Получение списка друзей
+// app.MapGet("/api/friends", async () =>
+// {
+//     var friends = new List<FriendDto>();
+
+//     await using var conn = new NpgsqlConnection(connectionString);
+//     await conn.OpenAsync();
+
+//     var cmdFriends = new NpgsqlCommand(@"SELECT ""Name"", ""PhotoUrl"", ""car_id"" FROM ""Friends""", conn);
+//     await using var readerFriends = await cmdFriends.ExecuteReaderAsync();
+
+//     while (await readerFriends.ReadAsync())
+//     {
+//         var friendName = readerFriends.GetString(0);
+//         var friendPhotoUrl = readerFriends.GetString(1);
+//         var carId = readerFriends.GetInt32(2);
+
+//         // Закрываем reader перед новым запросом
+//         readerFriends.Close();
+
+//         var cmdCars = new NpgsqlCommand(@"SELECT ""Name"", ""PhotoUrl"", ""color"" FROM ""Cars"" WHERE ""Id"" = @carId", conn);
+//         cmdCars.Parameters.AddWithValue("carId", carId);
+
+//         await using var readerCars = await cmdCars.ExecuteReaderAsync();
+
+//         string carName = "", carPhotoUrl = "", carColor = "";
+
+//         if (await readerCars.ReadAsync())
+//         {
+//             carName = readerCars.GetString(0);
+//             carPhotoUrl = readerCars.GetString(1);
+//             carColor = readerCars.GetString(2);
+//         }
+
+
+//         friends.Add(new FriendDto
+//         {
+//             Name = friendName,
+//             PhotoUrl = friendPhotoUrl,
+//             car_id = carId,
+//             CarName = carName,
+//             CarPhotoUrl = carPhotoUrl,
+//         });
+
+//         // Возобновляем чтение следующего друга
+//         await readerFriends.ReadAsync();
+//     }
+
+//     return friends;
+// });
+
+
+// Добавление нового друга
+app.MapPost("/api/friends", async (Friend newFriend) =>
 {
-    var newFriend = await httpContext.Request.ReadFromJsonAsync<Friend>();
-    
-    if (newFriend == null || string.IsNullOrEmpty(newFriend.Name))
-    {
+    if (newFriend == null || string.IsNullOrWhiteSpace(newFriend.Name))
         return Results.BadRequest("Имя друга не может быть пустым.");
-    }
-    
-    newFriend.Id = friends.Count > 0 ? friends.Max(f => f.Id) + 1 : 1;
-    friends.Add(newFriend);
-    
-    // Сохраняем изменения в файл после добавления
-    SaveFriendsToJson(friends, dataFilePath);
-    
-    return Results.Ok($"Друг '{newFriend.Name}' добавлен с ID {newFriend.Id}.");
+
+    await using var conn = new NpgsqlConnection(connectionString);
+    await conn.OpenAsync();
+
+    var cmd = new NpgsqlCommand(@"
+        INSERT INTO ""Friends"" (""Name"", ""PhotoUrl"") 
+        VALUES (@name, @photourl) RETURNING ""Id""", conn);
+
+    cmd.Parameters.AddWithValue("name", newFriend.Name);
+    cmd.Parameters.AddWithValue("photourl", newFriend.PhotoUrl);
+
+    var result = await cmd.ExecuteScalarAsync();
+    if (result != null)
+        newFriend.Id = (int)result;
+
+    return Results.Ok(newFriend);
 });
 
-app.MapPut("/api/friends/{id}", async (int id, HttpContext httpContext) =>
+// Обновление информации о друге
+app.MapPut("/api/friends/{id}", async (int id, Friend updatedFriend) =>
 {
-    var friendToUpdate = friends.FirstOrDefault(f => f.Id == id);
-    if (friendToUpdate == null)
-    {
-        return Results.NotFound($"Друг с ID '{id}' не найден.");
-    }
-
-    var updatedFriendData = await httpContext.Request.ReadFromJsonAsync<Friend>();
-    if (updatedFriendData == null)
-    {
+    if (updatedFriend == null)
         return Results.BadRequest("Неверные данные.");
-    }
 
-    friendToUpdate.Name = updatedFriendData.Name;
-    friendToUpdate.PhotoUrl = updatedFriendData.PhotoUrl;
-    
-    // Сохраняем изменения в файл после обновления
-    SaveFriendsToJson(friends, dataFilePath);
-    
-    return Results.Ok($"Друг с ID '{id}' обновлен.");
+    await using var conn = new NpgsqlConnection(connectionString);
+    await conn.OpenAsync();
+
+    var cmd = new NpgsqlCommand(@"
+        UPDATE ""Friends"" 
+        SET ""Name"" = @name, ""PhotoUrl"" = @photourl 
+        WHERE ""Id"" = @id", conn);
+
+    cmd.Parameters.AddWithValue("name", updatedFriend.Name);
+    cmd.Parameters.AddWithValue("photourl", updatedFriend.PhotoUrl);
+    cmd.Parameters.AddWithValue("id", id);
+
+    var rowsAffected = await cmd.ExecuteNonQueryAsync();
+
+    return rowsAffected > 0
+        ? Results.Ok($"Друг с ID {id} обновлен.")
+        : Results.NotFound($"Друг с ID {id} не найден.");
 });
 
-app.MapDelete("/api/friends/{id}", (int id) =>
+// Удаление друга
+app.MapDelete("/api/friends/{id}", async (int id) =>
 {
-    var friendToRemove = friends.FirstOrDefault(f => f.Id == id);
-    if (friendToRemove == null)
-    {
-        return Results.NotFound($"Друг с ID '{id}' не найден.");
-    }
-    friends.Remove(friendToRemove);
-    
-    // Сохраняем изменения в файл после удаления
-    SaveFriendsToJson(friends, dataFilePath);
-    
-    return Results.Ok($"Друг '{friendToRemove.Name}' удален.");
+    await using var conn = new NpgsqlConnection(connectionString);
+    await conn.OpenAsync();
+
+    var cmd = new NpgsqlCommand(@"DELETE FROM ""Friends"" WHERE ""Id"" = @id", conn);
+    cmd.Parameters.AddWithValue("id", id);
+
+    var rowsAffected = await cmd.ExecuteNonQueryAsync();
+
+    return rowsAffected > 0
+        ? Results.Ok($"Друг с ID {id} удален.")
+        : Results.NotFound($"Друг с ID {id} не найден.");
 });
 
 app.Run();
 
-// Метод для сохранения списка друзей в JSON-файл
-void SaveFriendsToJson(List<Friend> friendsList, string path)
-{
-    var jsonString = JsonSerializer.Serialize(friendsList, new JsonSerializerOptions { WriteIndented = true });
-    File.WriteAllText(path, jsonString);
-}
-
-// Объявление класса Friend
+// Модель данных
 public class Friend
 {
     public int Id { get; set; }
     public required string Name { get; set; }
     public required string PhotoUrl { get; set; }
+    public required int car_id { get; set; }
 }
+
+public class Car
+{
+    public int Id { get; set; }
+    public required string Name { get; set; }
+    public required string PhotoUrl { get; set; }
+    public required string color { get; set; }
+
+}
+
+public class FriendDto
+{
+    public required string Name { get; set; }
+    public required string PhotoUrl { get; set; }
+    public int car_id { get; set; }
+    public string? CarName { get; set; }
+    public string? CarPhotoUrl { get; set; }
+    public string? CarColor { get; set; }
+}
+
+

@@ -5,7 +5,7 @@
             "type": "coreclr",
             "request": "launch",
             "name": "Launch ASP.NET Core (api.dll)",
-            "program": "${workspaceFolder}/",
+            "program": "${workspaceFolder}/bin/Debug/net9.0/FriendsApp.dll",
             "args": [],
             "cwd": "${workspaceFolder}",
             "stopAtEntry": false,
