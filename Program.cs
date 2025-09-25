@@ -9,113 +9,77 @@ var app = builder.Build();
 // Строка подключения к PostgreSQL
 var connectionString = "Host=localhost;Port=5432;Database=postgres;Username=postgres;Password=mysecretpassword";
 
-// Автоматическое создание таблицы, если она не существует
+// Создание таблиц, если они не существуют
 await using (var conn = new NpgsqlConnection(connectionString))
 {
     await conn.OpenAsync();
-    var createTableCmd = new NpgsqlCommand(@"
+
+    var createFriendsTableCmd = new NpgsqlCommand(@"
         CREATE TABLE IF NOT EXISTS ""Friends"" (
             ""Id"" SERIAL PRIMARY KEY,
             ""Name"" TEXT NOT NULL,
-            ""PhotoUrl"" TEXT NOT NULL
+            ""PhotoUrl"" TEXT NOT NULL,
+            ""car_id"" INTEGER
         );", conn);
-    await createTableCmd.ExecuteNonQueryAsync();
+    await createFriendsTableCmd.ExecuteNonQueryAsync();
+
+    var createCarsTableCmd = new NpgsqlCommand(@"
+        CREATE TABLE IF NOT EXISTS ""Cars"" (
+            ""Id"" SERIAL PRIMARY KEY,
+            ""Name"" TEXT NOT NULL,
+            ""PhotoUrl"" TEXT NOT NULL,
+            ""color"" TEXT NOT NULL
+        );", conn);
+    await createCarsTableCmd.ExecuteNonQueryAsync();
 }
 
 // Обработка статических файлов и fallback
 app.UseStaticFiles();
 app.MapFallbackToFile("index.html");
 
-
-
-
+// Получение списка друзей
 app.MapGet("/api/friends", async () =>
 {
     var friends = new List<FriendDto>();
 
-    await using var conn = new NpgsqlConnection(connectionString);
-    await conn.OpenAsync();
-
-    var cmd = new NpgsqlCommand(@"
-        SELECT 
-            f.""Name"" AS FriendName,
-            f.""PhotoUrl"" AS FriendPhoto,
-            f.""car_id"",
-            c.""Name"" AS CarName,
-            c.""PhotoUrl"" AS CarPhoto,
-            c.""color"" AS CarColor
-        FROM ""Friends"" f
-        LEFT JOIN ""Cars"" c ON f.""car_id"" = c.""Id""", conn);
-
-    await using var reader = await cmd.ExecuteReaderAsync();
-
-    while (await reader.ReadAsync())
+    try
     {
-        friends.Add(new FriendDto
+        await using var conn = new NpgsqlConnection(connectionString);
+        await conn.OpenAsync();
+
+        var cmd = new NpgsqlCommand(@"
+            SELECT 
+                f.""Name"" AS FriendName,
+                f.""PhotoUrl"" AS FriendPhoto,
+                f.""car_id"",
+                c.""Name"" AS CarName,
+                c.""PhotoUrl"" AS CarPhoto,
+                c.""color"" AS CarColor
+            FROM ""Friends"" f
+            LEFT JOIN ""Cars"" c ON f.""car_id"" = c.""Id""", conn);
+
+        await using var reader = await cmd.ExecuteReaderAsync();
+
+        while (await reader.ReadAsync())
         {
-            Name = reader.GetString(0),
-            PhotoUrl = reader.GetString(1),
-            car_id = reader.GetInt32(2),
-            CarName = reader.IsDBNull(3) ? null : reader.GetString(3),
-            CarPhotoUrl = reader.IsDBNull(4) ? null : reader.GetString(4),
-            CarColor = reader.IsDBNull(5) ? null : reader.GetString(5)
-        });
+            friends.Add(new FriendDto
+            {
+                Name = reader.GetString(0),
+                PhotoUrl = reader.GetString(1),
+                car_id = reader.IsDBNull(2) ? 0 : reader.GetInt32(2),
+                CarName = reader.IsDBNull(3) ? null : reader.GetString(3),
+                CarPhotoUrl = reader.IsDBNull(4) ? null : reader.GetString(4),
+                CarColor = reader.IsDBNull(5) ? null : reader.GetString(5)
+            });
+        }
+    }
+    catch (Exception ex)
+    {
+        return Results.Problem($"Ошибка при получении данных: {ex.Message}");
     }
 
-    return friends;
+    return Results.Ok(friends);
 });
-
-// // Получение списка друзей
-// app.MapGet("/api/friends", async () =>
-// {
-//     var friends = new List<FriendDto>();
-
-//     await using var conn = new NpgsqlConnection(connectionString);
-//     await conn.OpenAsync();
-
-//     var cmdFriends = new NpgsqlCommand(@"SELECT ""Name"", ""PhotoUrl"", ""car_id"" FROM ""Friends""", conn);
-//     await using var readerFriends = await cmdFriends.ExecuteReaderAsync();
-
-//     while (await readerFriends.ReadAsync())
-//     {
-//         var friendName = readerFriends.GetString(0);
-//         var friendPhotoUrl = readerFriends.GetString(1);
-//         var carId = readerFriends.GetInt32(2);
-
-//         // Закрываем reader перед новым запросом
-//         readerFriends.Close();
-
-//         var cmdCars = new NpgsqlCommand(@"SELECT ""Name"", ""PhotoUrl"", ""color"" FROM ""Cars"" WHERE ""Id"" = @carId", conn);
-//         cmdCars.Parameters.AddWithValue("carId", carId);
-
-//         await using var readerCars = await cmdCars.ExecuteReaderAsync();
-
-//         string carName = "", carPhotoUrl = "", carColor = "";
-
-//         if (await readerCars.ReadAsync())
-//         {
-//             carName = readerCars.GetString(0);
-//             carPhotoUrl = readerCars.GetString(1);
-//             carColor = readerCars.GetString(2);
-//         }
-
-
-//         friends.Add(new FriendDto
-//         {
-//             Name = friendName,
-//             PhotoUrl = friendPhotoUrl,
-//             car_id = carId,
-//             CarName = carName,
-//             CarPhotoUrl = carPhotoUrl,
-//         });
-
-//         // Возобновляем чтение следующего друга
-//         await readerFriends.ReadAsync();
-//     }
-
-//     return friends;
-// });
-
 
 // Добавление нового друга
 app.MapPost("/api/friends", async (Friend newFriend) =>
@@ -123,21 +87,29 @@ app.MapPost("/api/friends", async (Friend newFriend) =>
     if (newFriend == null || string.IsNullOrWhiteSpace(newFriend.Name))
         return Results.BadRequest("Имя друга не может быть пустым.");
 
-    await using var conn = new NpgsqlConnection(connectionString);
-    await conn.OpenAsync();
+    try
+    {
+        await using var conn = new NpgsqlConnection(connectionString);
+        await conn.OpenAsync();
 
-    var cmd = new NpgsqlCommand(@"
-        INSERT INTO ""Friends"" (""Name"", ""PhotoUrl"") 
-        VALUES (@name, @photourl) RETURNING ""Id""", conn);
+        var cmd = new NpgsqlCommand(@"
+            INSERT INTO ""Friends"" (""Name"", ""PhotoUrl"", ""car_id"") 
+            VALUES (@name, @photourl, @carid) RETURNING ""Id""", conn);
 
-    cmd.Parameters.AddWithValue("name", newFriend.Name);
-    cmd.Parameters.AddWithValue("photourl", newFriend.PhotoUrl);
+        cmd.Parameters.AddWithValue("name", newFriend.Name);
+        cmd.Parameters.AddWithValue("photourl", newFriend.PhotoUrl);
+        cmd.Parameters.AddWithValue("carid", newFriend.car_id);
 
-    var result = await cmd.ExecuteScalarAsync();
-    if (result != null)
-        newFriend.Id = (int)result;
+        var result = await cmd.ExecuteScalarAsync();
+        if (result != null)
+            newFriend.Id = (int)result;
 
-    return Results.Ok(newFriend);
+        return Results.Ok(newFriend);
+    }
+    catch (Exception ex)
+    {
+        return Results.Problem($"Ошибка при добавлении друга: {ex.Message}");
+    }
 });
 
 // Обновление информации о друге
@@ -146,39 +118,54 @@ app.MapPut("/api/friends/{id}", async (int id, Friend updatedFriend) =>
     if (updatedFriend == null)
         return Results.BadRequest("Неверные данные.");
 
-    await using var conn = new NpgsqlConnection(connectionString);
-    await conn.OpenAsync();
+    try
+    {
+        await using var conn = new NpgsqlConnection(connectionString);
+        await conn.OpenAsync();
 
-    var cmd = new NpgsqlCommand(@"
-        UPDATE ""Friends"" 
-        SET ""Name"" = @name, ""PhotoUrl"" = @photourl 
-        WHERE ""Id"" = @id", conn);
+        var cmd = new NpgsqlCommand(@"
+            UPDATE ""Friends"" 
+            SET ""Name"" = @name, ""PhotoUrl"" = @photourl, ""car_id"" = @carid 
+            WHERE ""Id"" = @id", conn);
 
-    cmd.Parameters.AddWithValue("name", updatedFriend.Name);
-    cmd.Parameters.AddWithValue("photourl", updatedFriend.PhotoUrl);
-    cmd.Parameters.AddWithValue("id", id);
+        cmd.Parameters.AddWithValue("name", updatedFriend.Name);
+        cmd.Parameters.AddWithValue("photourl", updatedFriend.PhotoUrl);
+        cmd.Parameters.AddWithValue("carid", updatedFriend.car_id);
+        cmd.Parameters.AddWithValue("id", id);
 
-    var rowsAffected = await cmd.ExecuteNonQueryAsync();
+        var rowsAffected = await cmd.ExecuteNonQueryAsync();
 
-    return rowsAffected > 0
-        ? Results.Ok($"Друг с ID {id} обновлен.")
-        : Results.NotFound($"Друг с ID {id} не найден.");
+        return rowsAffected > 0
+            ? Results.Ok($"Друг с ID {id} обновлен.")
+            : Results.NotFound($"Друг с ID {id} не найден.");
+    }
+    catch (Exception ex)
+    {
+        return Results.Problem($"Ошибка при обновлении: {ex.Message}");
+    }
 });
 
 // Удаление друга
 app.MapDelete("/api/friends/{id}", async (int id) =>
 {
-    await using var conn = new NpgsqlConnection(connectionString);
-    await conn.OpenAsync();
+    try
+    {
+        await using var conn = new NpgsqlConnection(connectionString);
+        await conn.OpenAsync();
 
-    var cmd = new NpgsqlCommand(@"DELETE FROM ""Friends"" WHERE ""Id"" = @id", conn);
-    cmd.Parameters.AddWithValue("id", id);
+        var cmd = new NpgsqlCommand(@"DELETE FROM ""Friends"" WHERE ""Id"" = @id", conn);
+        cmd.Parameters.AddWithValue("id", id);
 
-    var rowsAffected = await cmd.ExecuteNonQueryAsync();
+        var rowsAffected = await cmd.ExecuteNonQueryAsync();
 
-    return rowsAffected > 0
-        ? Results.Ok($"Друг с ID {id} удален.")
-        : Results.NotFound($"Друг с ID {id} не найден.");
+        return rowsAffected > 0
+            ? Results.Ok($"Друг с ID {id} удален.")
+            : Results.NotFound($"Друг с ID {id} не найден.");
+    }
+    catch (Exception ex)
+    {
+        return Results.Problem($"Ошибка при удалении: {ex.Message}");
+    }
 });
 
 app.Run();
@@ -198,7 +185,6 @@ public class Car
     public required string Name { get; set; }
     public required string PhotoUrl { get; set; }
     public required string color { get; set; }
-
 }
 
 public class FriendDto
@@ -210,5 +196,3 @@ public class FriendDto
     public string? CarPhotoUrl { get; set; }
     public string? CarColor { get; set; }
 }
-
-

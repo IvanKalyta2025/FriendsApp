@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("FriendsApp")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+28df7e19ba35da7675573ff04d4b28eff128f4c4")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+3782dd29058ef39b5b2c9231742a28b83b2c2b26")]
 [assembly: System.Reflection.AssemblyProductAttribute("FriendsApp")]
 [assembly: System.Reflection.AssemblyTitleAttribute("FriendsApp")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
